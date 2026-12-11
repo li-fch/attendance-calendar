@@ -215,7 +215,7 @@
                     <button @click="undoLastAction()" :disabled="historyStack.length === 0"
                             class="px-2.5 py-2 rounded-lg text-xs font-semibold border border-slate-200 disabled:opacity-40">撤销</button>
                     <button @click="clearCurrentMonthData()"
-                            title="清空所选月份的涂色与手动扣减，保留出勤率"
+                            title="清空所选月份的涂色，保留出勤率"
                             class="px-2.5 py-2 rounded-lg text-xs font-semibold text-rose-600 border border-rose-200"
                             x-text="'清空 ' + monthNames[currentMonth] + ' 标记'"></button>
                 </div>
@@ -296,7 +296,7 @@
                         </h3>
                     </div>
 
-                    <!-- 法定节假日与请假天数扣减控制（日历涂色 + 手动调整） -->
+                    <!-- 法定节假日与请假天数扣减（日历涂色） -->
                     <div class="grid grid-cols-2 gap-2.5">
                         <div class="bg-rose-50/60 rounded-xl p-3 border border-rose-100">
                             <div class="flex items-center justify-between text-xs font-semibold text-rose-900 mb-1.5">
@@ -304,13 +304,6 @@
                                 <span class="text-[11px] bg-white px-1.5 py-0.5 rounded border border-rose-200 text-rose-700">
                                     总计 <strong x-text="currentMonthStats.holidayDays"></strong> 天
                                 </span>
-                            </div>
-                            <div class="flex items-center justify-between text-[11px] text-rose-700">
-                                <span>涂色 <strong x-text="currentMonthStats.paintedHolidayWeekdays"></strong> + 调整:</span>
-                                <input type="number" min="0" max="31" step="1"
-                                       :value="getManualDeduction(currentYear, currentMonth, 'holiday')"
-                                       @input="setManualDeduction(currentYear, currentMonth, 'holiday', $event.target.value)"
-                                       class="w-12 px-1.5 py-1 text-right font-bold text-rose-900 bg-white border border-rose-300 rounded focus:outline-none focus:ring-1 focus:ring-rose-500">
                             </div>
                         </div>
 
@@ -320,13 +313,6 @@
                                 <span class="text-[11px] bg-white px-1.5 py-0.5 rounded border border-orange-200 text-orange-700">
                                     总计 <strong x-text="currentMonthStats.leaveDays"></strong> 天
                                 </span>
-                            </div>
-                            <div class="flex items-center justify-between text-[11px] text-orange-700">
-                                <span>涂色 <strong x-text="currentMonthStats.paintedLeaveWeekdays"></strong> + 调整:</span>
-                                <input type="number" min="0" max="31" step="1"
-                                       :value="getManualDeduction(currentYear, currentMonth, 'leave')"
-                                       @input="setManualDeduction(currentYear, currentMonth, 'leave', $event.target.value)"
-                                       class="w-12 px-1.5 py-1 text-right font-bold text-orange-900 bg-white border border-orange-300 rounded focus:outline-none focus:ring-1 focus:ring-orange-500">
                             </div>
                         </div>
                     </div>
@@ -490,7 +476,6 @@
                 isMouseDown: false,
                 paintMode: 'add', // 'add' | 'remove'
                 markedDates: {}, // { 'YYYY-MM-DD': 'colorId' }
-                manualDeductions: {}, // { 'YYYY-MM': { holiday: 0, leave: 0 } }
                 historyStack: [], // 撤销栈
                 toasts: [],
                 autoSyncTimer: null,
@@ -559,10 +544,6 @@
                         this.scheduleAutoSync();
                     });
                     this.$watch('markedDates', () => {
-                        this.saveToStorage();
-                        this.scheduleAutoSync();
-                    }, { deep: true });
-                    this.$watch('manualDeductions', () => {
                         this.saveToStorage();
                         this.scheduleAutoSync();
                     }, { deep: true });
@@ -645,7 +626,6 @@
                 pushHistorySnapshot() {
                     const snapshot = JSON.stringify({
                         markedDates: this.markedDates,
-                        manualDeductions: this.manualDeductions,
                         defaultAttendanceRate: this.defaultAttendanceRate,
                         monthlyAttendanceRates: this.monthlyAttendanceRates
                     });
@@ -662,25 +642,9 @@
                     if (this.historyStack.length === 0) return;
                     const prev = JSON.parse(this.historyStack.pop());
                     this.markedDates = prev.markedDates || {};
-                    this.manualDeductions = prev.manualDeductions || {};
                     this.defaultAttendanceRate = prev.defaultAttendanceRate ?? 60;
                     this.monthlyAttendanceRates = prev.monthlyAttendanceRates || {};
                     this.showToast('已撤销上一步操作', 'info');
-                },
-
-                // 获取或设置某月手动调整扣减天数
-                getManualDeduction(year, month, type) {
-                    const key = this.getMonthKey(year, month);
-                    return (this.manualDeductions[key] && this.manualDeductions[key][type]) || 0;
-                },
-
-                setManualDeduction(year, month, type, value) {
-                    const key = this.getMonthKey(year, month);
-                    const num = Math.max(0, Math.min(31, parseInt(value, 10) || 0));
-                    if (!this.manualDeductions[key]) {
-                        this.manualDeductions[key] = { holiday: 0, leave: 0 };
-                    }
-                    this.manualDeductions[key][type] = num;
                 },
 
                 // 核心统计：工作日 - 法定节假日 - 请假天数，再按出勤率向上取整 (Math.ceil)
@@ -702,11 +666,8 @@
                         }
                     }
 
-                    const manualHoliday = this.getManualDeduction(year, month, 'holiday');
-                    const manualLeave = this.getManualDeduction(year, month, 'leave');
-
-                    const holidayDays = paintedHolidayWeekdays + manualHoliday;
-                    const leaveDays = paintedLeaveWeekdays + manualLeave;
+                    const holidayDays = paintedHolidayWeekdays;
+                    const leaveDays = paintedLeaveWeekdays;
                     const workdays = Math.max(0, baseWorkdays - holidayDays - leaveDays);
                     const requiredAttendance = Math.ceil(workdays * (this.getAttendanceRate(year, month) / 100));
                     const normalAttendance = this.getMonthColorCount(year, month, 'office');
@@ -841,32 +802,25 @@
                     this.isMouseDown = false;
                 },
 
-                // 清空当月涂色与手动扣减
+                // 清空当月涂色
                 clearCurrentMonthData() {
                     const prefix = `${this.currentYear}-${String(this.currentMonth + 1).padStart(2, '0')}-`;
-                    const monthKey = this.getMonthKey(this.currentYear, this.currentMonth);
                     let removed = 0;
 
                     Object.keys(this.markedDates).forEach(k => {
                         if (k.startsWith(prefix)) removed++;
                     });
 
-                    const hadManual = this.manualDeductions[monthKey] &&
-                        (this.manualDeductions[monthKey].holiday > 0 || this.manualDeductions[monthKey].leave > 0);
-
-                    if (removed > 0 || hadManual) {
+                    if (removed > 0) {
                         this.pushHistorySnapshot();
                         Object.keys(this.markedDates).forEach(k => {
                             if (k.startsWith(prefix)) {
                                 delete this.markedDates[k];
                             }
                         });
-                        if (this.manualDeductions[monthKey]) {
-                            delete this.manualDeductions[monthKey];
-                        }
                         this.showToast(`已清空 ${this.currentYear}年${this.monthNames[this.currentMonth]} 的所有标记`, 'warning');
                     } else {
-                        this.showToast('当前月份暂无标记或扣减设置', 'info');
+                        this.showToast('当前月份暂无标记', 'info');
                     }
                 },
 
@@ -877,7 +831,6 @@
                             attendanceRate: this.defaultAttendanceRate,
                             monthlyAttendanceRates: this.monthlyAttendanceRates,
                             markedDates: this.markedDates,
-                            manualDeductions: this.manualDeductions,
                             palette: this.palette
                         }));
                     } catch (e) {
@@ -921,16 +874,6 @@
                             }
                         });
                         this.markedDates = cleanedDates;
-                    }
-                    if (data.manualDeductions && typeof data.manualDeductions === 'object') {
-                        const cleanedDeductions = {};
-                        Object.keys(data.manualDeductions).forEach(k => {
-                            const yearNum = parseInt(k.slice(0, 4), 10);
-                            if (yearNum >= this.minYear) {
-                                cleanedDeductions[k] = data.manualDeductions[k];
-                            }
-                        });
-                        this.manualDeductions = cleanedDeductions;
                     }
                     if (Array.isArray(data.palette) && data.palette.length > 0) {
                         this.palette = data.palette
@@ -986,8 +929,7 @@
                         attendanceRate: this.defaultAttendanceRate,
                         monthlyAttendanceRates: this.monthlyAttendanceRates,
                         palette: this.palette,
-                        markedDates: this.markedDates,
-                        manualDeductions: this.manualDeductions
+                        markedDates: this.markedDates
                     }, null, 2);
 
                     try {
